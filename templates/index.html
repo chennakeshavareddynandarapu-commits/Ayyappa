@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gesture-Based Cursor Control System | DFA AI</title>
+    <!-- GStatic MediaPipe Libraries -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"
+        crossorigin="anonymous"></script>
+    <!-- Cytoscape JS for DFA Graph -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.26.0/cytoscape.min.js"></script>
+    <!-- Socket.IO Client -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.5.4/socket.io.js"></script>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
+        rel="stylesheet">
+
+    <style>
+        :root {
+            --primary: #00f2fe;
+            --primary-glow: rgba(0, 242, 254, 0.5);
+            --accent: #ff007c;
+            --accent-glow: rgba(255, 0, 124, 0.4);
+            --bg: #05070a;
+            --panel-bg: rgba(15, 23, 42, 0.6);
+            --glass: rgba(255, 255, 255, 0.03);
+            --border: rgba(255, 255, 255, 0.08);
+            --text-main: #f8fafc;
+            --text-muted: #94a3b8;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background: radial-gradient(circle at 50% 50%, #1a1e2e 0%, #05070a 100%);
+            color: var(--text-main);
+            font-family: 'Outfit', sans-serif;
+            overflow: hidden;
+            height: 100vh;
+        }
+
+        .header {
+            padding: 1.5rem 3rem;
+            background: rgba(5, 7, 10, 0.8);
+            backdrop-filter: blur(20px);
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            z-index: 1000;
+            position: relative;
+        }
+
+        .header-left {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .header h1 {
+            font-size: 1.25rem;
+            font-weight: 700;
+            letter-spacing: 0.1em;
+            margin: 0;
+            text-transform: uppercase;
+            background: linear-gradient(to right, #fff, var(--primary));
+            -webkit-background-clip: text;
+            background-clip: text;
+            -webkit-text-fill-color: transparent;
+        }
+
+        .header .subtitle {
+            font-size: 0.75rem;
+            color: var(--text-muted);
+            letter-spacing: 0.2em;
+            text-transform: uppercase;
+            margin-top: 4px;
+        }
+
+        .dashboard {
+            display: grid;
+            grid-template-columns: 1.2fr 1fr 1fr;
+            grid-template-rows: auto 1fr;
+            gap: 1.5rem;
+            padding: 1.5rem 3rem;
+            height: calc(100vh - 90px);
+            box-sizing: border-box;
+        }
+
+        .info-panel {
+            grid-column: 1 / -1;
+            background: var(--panel-bg);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 1.5rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+            backdrop-filter: blur(10px);
+        }
+
+        .info-panel h2 {
+            margin: 0;
+            font-size: 1rem;
+            color: var(--primary);
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+        }
+
+        .info-panel p {
+            margin: 0;
+            font-size: 0.9rem;
+            line-height: 1.6;
+            color: var(--text-muted);
+            max-width: 1200px;
+        }
+
+        .panel {
+            background: var(--panel-bg);
+            border: 1px solid var(--border);
+            border-radius: 20px;
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            backdrop-filter: blur(10px);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+            transition: transform 0.3s ease, border-color 0.3s ease;
+        }
+
+        .panel:hover {
+            border-color: rgba(0, 242, 254, 0.3);
+        }
+
+        .panel-header {
+            padding: 1rem 1.5rem;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .panel-header h3 {
+            margin: 0;
+            font-size: 0.85rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.1em;
+            color: var(--primary);
+        }
+
+        #video-container {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            background: #000;
+        }
+
+        video {
+            transform: scaleX(-1);
+            display: none;
+        }
+
+        #output_canvas {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            filter: contrast(1.1) brightness(1.1);
+        }
+
+        #cy {
+            width: 100%;
+            height: 100%;
+            background: radial-gradient(circle at 50% 50%, rgba(0, 242, 254, 0.05) 0%, transparent 70%);
+        }
+
+        .overlay-stats {
+            position: absolute;
+            bottom: 1.5rem;
+            left: 1.5rem;
+            right: 1.5rem;
+            display: flex;
+            gap: 0.75rem;
+            flex-wrap: wrap;
+        }
+
+        .badge {
+            padding: 6px 14px;
+            border-radius: 8px;
+            background: rgba(15, 23, 42, 0.8);
+            border: 1px solid var(--border);
+            font-size: 0.7rem;
+            font-weight: 600;
+            color: var(--text-main);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            backdrop-filter: blur(5px);
+        }
+
+        .badge-active {
+            border-color: var(--primary);
+            color: var(--primary);
+            box-shadow: 0 0 15px var(--primary-glow);
+        }
+
+        .status-locked {
+            border-color: var(--accent);
+            color: var(--accent);
+            box-shadow: 0 0 15px var(--accent-glow);
+        }
+
+        #state-label {
+            font-size: 3rem;
+            font-weight: 800;
+            position: absolute;
+            top: 1.5rem;
+            right: 1.5rem;
+            color: white;
+            opacity: 0.5;
+            pointer-events: none;
+            font-family: 'JetBrains Mono', monospace;
+        }
+
+        .loading {
+            position: absolute;
+            inset: 0;
+            background: var(--bg);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 2000;
+            gap: 1rem;
+        }
+
+        .loading h2 {
+            font-size: 1.5rem;
+            font-weight: 300;
+            letter-spacing: 0.5em;
+            color: var(--primary);
+            margin: 0;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+
+            0%,
+            100% {
+                opacity: 0.5;
+            }
+
+            50% {
+                opacity: 1;
+            }
+        }
+
+        .min-steps-container {
+            flex-grow: 1;
+            overflow-y: auto;
+            padding: 1.5rem;
+            font-family: 'JetBrains Mono', monospace;
+            font-size: 0.8rem;
+            color: var(--text-muted);
+        }
+
+        .partition-step {
+            margin-bottom: 1.25rem;
+            border-left: 2px solid var(--border);
+            padding-left: 1rem;
+        }
+
+        .partition-step span {
+            color: var(--primary);
+            font-weight: 600;
+            display: block;
+            margin-bottom: 0.5rem;
+        }
+
+        .group-tag {
+            display: inline-block;
+            background: rgba(255, 255, 255, 0.05);
+            padding: 2px 8px;
+            border-radius: 4px;
+            margin-right: 4px;
+            margin-bottom: 4px;
+            border: 1px solid var(--border);
+        }
+
+        .control-panel {
+            position: absolute;
+            top: 1.5rem;
+            left: 1.5rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.5rem;
+        }
+
+        .btn-mini {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid var(--border);
+            color: var(--text-main);
+            padding: 6px 12px;
+            border-radius: 6px;
+            font-size: 0.7rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            text-transform: uppercase;
+        }
+
+        .btn-mini:hover {
+            background: var(--primary);
+            color: var(--bg);
+            border-color: var(--primary);
+        }
+    </style>
+</head>
+
+<body>
+    <div id="loader" class="loading">
+        <h2>NEURAL LINK INITIALIZING</h2>
+        <div style="width: 200px; height: 2px; background: var(--border); position: relative; overflow: hidden;">
+            <div
+                style="position: absolute; top:0; left: -100%; width: 100%; height: 100%; background: var(--primary); animation: loading-bar 2s infinite ease-in-out;">
+            </div>
+        </div>
+    </div>
+
+    <style>
+        @keyframes loading-bar {
+            0% {
+                left: -100%;
+            }
+
+            100% {
+                left: 100%;
+            }
+        }
+    </style>
+
+    <div class="header">
+        <div class="header-left">
+            <h1>Gesture-Based Cursor Control System</h1>
+            <div class="subtitle">Deterministic Finite Automata Driven Interface</div>
+        </div>
+        <div id="socket-status" class="badge">SYSTEM: OFFLINE</div>
+    </div>
+
+    <div class="dashboard">
+        <!-- Project Description Section -->
+        <div class="info-panel">
+            <h2>Project Overview</h2>
+            <p>
+                Vision-based Human-Computer Interaction (HCI) system enabling real-time cursor control through hand
+                gestures.
+                Unlike conventional systems, this implementation models gesture recognition and cursor actions through
+                <strong>formal state transitions</strong>
+                using a <strong>Deterministic Finite Automaton (DFA)</strong>, ensuring stability, predictability, and
+                structured logical flow.
+            </p>
+        </div>
+
+        <!-- Visualizer -->
+        <div class="panel">
+            <div class="panel-header">
+                <h3>System Input & Recognition</h3>
+                <div id="stat-fps" style="font-size: 0.7rem; color: var(--text-muted); font-family: 'JetBrains Mono';">
+                    FPS: 0</div>
+            </div>
+            <div id="video-container">
+                <video id="input_video"></video>
+                <canvas id="output_canvas"></canvas>
+                <div id="state-label">INIT</div>
+                <div class="overlay-stats">
+                    <div id="stat-lock" class="badge">STATUS: UNLOCKED</div>
+                    <div id="stat-gesture" class="badge">GESTURE: NONE</div>
+                </div>
+                <div class="control-panel">
+                    <button class="btn-mini" onclick="addState()">+ State</button>
+                    <button class="btn-mini" onclick="toggleMin()">Sync DFA</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Arch Viewer -->
+        <div class="panel">
+            <div class="panel-header">
+                <h3>DFA Formal Model</h3>
+                <div class="badge badge-active" style="font-size: 0.6rem;">REAL-TIME</div>
+            </div>
+            <div id="cy"></div>
+        </div>
+
+        <!-- Minimization Logic Panel -->
+        <div class="panel">
+            <div class="panel-header">
+                <h3>State Minimization Engine</h3>
+                <div id="cursor-permission-badge" class="badge">CURSOR: N/A</div>
+            </div>
+            <div id="min-definition"
+                style="padding: 1rem 1.5rem; font-size: 0.85rem; color: var(--text-muted); border-bottom: 1px solid var(--border); background: rgba(0,0,0,0.2);">
+                Awaiting gesture sequence...
+            </div>
+            <div class="min-steps-container" id="min-steps">
+                <!-- Partition steps will be injected here -->
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const videoElement = document.getElementById('input_video');
+        const canvasElement = document.getElementById('output_canvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const socket = io();
+        let cy = null;
+        let lastState = "INIT";
+        let lastPos = { x: 0, y: 0 };
+        let frameCount = 0;
+        let lastTime = Date.now();
+
+        socket.on('connect', () => {
+            document.getElementById('socket-status').innerText = "SYSTEM: LINKED";
+            document.getElementById('socket-status').classList.add('badge-active');
+        });
+
+        socket.on('system_status', (data) => {
+            document.getElementById('state-label').innerText = data.state;
+
+            const lockBadge = document.getElementById('stat-lock');
+            lockBadge.innerText = data.locked ? "STATUS: LOCKED" : "STATUS: UNLOCKED";
+            lockBadge.className = "badge " + (data.locked ? "status-locked" : "badge-active");
+
+            document.getElementById('stat-gesture').innerText = "GESTURE: " + (data.gesture || "NONE");
+
+            // Update Minimization View
+            if (data.min_info) {
+                const defEl = document.getElementById('min-definition');
+                const stepsEl = document.getElementById('min-steps');
+                const permBadge = document.getElementById('cursor-permission-badge');
+
+                // Permission Status Indicator
+                if (data.min_info.cursor_permission) {
+                    permBadge.innerText = "CURSOR: ENABLED";
+                    permBadge.className = "badge badge-active";
+                } else {
+                    permBadge.innerText = "CURSOR: DISABLED";
+                    permBadge.className = "badge status-locked";
+                }
+
+                defEl.innerHTML = `<span style="color: var(--primary); font-family: 'JetBrains Mono'; font-weight: 500;">LOGIC:</span> ${data.min_info.definition}`;
+
+                let stepsHtml = "";
+                data.min_info.steps.forEach((step, idx) => {
+                    stepsHtml += `
+                        <div class="partition-step">
+                            <span>PARTITION P${idx}</span>
+                            <div>
+                                ${step.map(group => `<div class="group-tag">{ ${group.join(", ")} }</div>`).join("")}
+                            </div>
+                        </div>`;
+                });
+                stepsEl.innerHTML = stepsHtml;
+                // Keep scroll at bottom if already there
+                const isAtBottom = stepsEl.scrollHeight - stepsEl.clientHeight <= stepsEl.scrollTop + 1;
+                if (!isAtBottom) stepsEl.scrollTop = stepsEl.scrollHeight;
+            }
+
+            if (cy && data.state !== lastState) {
+                cy.nodes().removeClass('gesture-active-node');
+                cy.nodes(`#${data.state}`).addClass('gesture-active-node');
+                lastState = data.state;
+            }
+
+            if (!cy && data.transitions) initGraph(data.transitions);
+        });
+
+        function initGraph(transitions) {
+            const elements = [];
+            const states = ["IDLE", "READY", "MOVEMENT", "CLICK", "DRAG", "COOL"];
+            states.forEach(s => elements.push({ data: { id: s, label: s } }));
+
+            for (const [src, trans] of Object.entries(transitions)) {
+                for (const [sym, dest] of Object.entries(trans)) {
+                    elements.push({ data: { source: src, target: dest, label: sym } });
+                }
+            }
+
+            cy = cytoscape({
+                container: document.getElementById('cy'),
+                elements: elements,
+                style: [
+                    {
+                        selector: 'node', style: {
+                            'background-color': '#1e293b', 'color': '#f8fafc', 'label': 'data(label)',
+                            'width': '50', 'height': '50', 'text-valign': 'center', 'font-size': '10px',
+                            'font-family': 'JetBrains Mono', 'border-width': 1, 'border-color': 'rgba(255,255,255,0.1)'
+                        }
+                    },
+                    {
+                        selector: 'edge', style: {
+                            'width': 1.5, 'line-color': 'rgba(255,255,255,0.1)', 'label': 'data(label)', 'color': '#64748b',
+                            'font-size': '8px', 'target-arrow-shape': 'triangle', 'target-arrow-color': 'rgba(255,255,255,0.1)',
+                            'curve-style': 'bezier', 'text-rotation': 'autorotate', 'text-margin-y': -10
+                        }
+                    },
+                    {
+                        selector: '.gesture-active-node', style: {
+                            'background-color': '#00f2fe', 'color': '#05070a', 'border-width': 0,
+                            'box-shadow': '0 0 20px #00f2fe'
+                        }
+                    }
+                ],
+                layout: { name: 'cose', padding: 40, animate: true }
+            });
+            cy.nodes(`#IDLE`).addClass('gesture-active-node');
+        }
+
+        function onResults(results) {
+            frameCount++;
+            const now = Date.now();
+            if (now - lastTime >= 1000) {
+                document.getElementById('stat-fps').innerText = `FPS: ${frameCount}`;
+                frameCount = 0; lastTime = now;
+            }
+
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+
+            let hand_present = results.multiHandLandmarks.length > 0;
+            let fingers = [0, 0, 0, 0, 0];
+            let delta = { x: 0, y: 0 };
+            let gesture = null;
+
+            if (hand_present) {
+                const landmarks = results.multiHandLandmarks[0];
+                drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, { color: 'rgba(0, 242, 254, 0.5)', lineWidth: 3 });
+                drawLandmarks(canvasCtx, landmarks, { color: '#ff007c', lineWidth: 1, radius: 3 });
+
+                // Simple finger logic: tip vs base
+                const tipIds = [4, 8, 12, 16, 20];
+                for (let i = 0; i < 5; i++) {
+                    if (landmarks[tipIds[i]].y < landmarks[tipIds[i] - 2].y) fingers[i] = 1;
+                }
+
+                const indexTip = landmarks[8];
+                const thumbTip = landmarks[4];
+                const dist = Math.hypot(indexTip.x - thumbTip.x, indexTip.y - thumbTip.y);
+                if (dist < 0.05) gesture = "trigger";
+
+                delta.x = (indexTip.x - lastPos.x) * 1000;
+                delta.y = (indexTip.y - lastPos.y) * 1000;
+                lastPos = indexTip;
+            }
+
+            socket.emit('hand_data', {
+                present: hand_present,
+                fingers: fingers,
+                delta: [delta.x, delta.y],
+                coords: hand_present ? [lastPos.x, lastPos.y] : null,
+                gesture: gesture
+            });
+
+            canvasCtx.restore();
+            document.getElementById('loader').style.display = 'none';
+        }
+
+        const hands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.5,
+            minTrackingConfidence: 0.5
+        });
+        hands.onResults(onResults);
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => {
+                canvasElement.width = videoElement.videoWidth;
+                canvasElement.height = videoElement.videoHeight;
+                await hands.send({ image: videoElement });
+            },
+            width: 1280, height: 720
+        });
+        camera.start();
+
+        function addState() {
+            const name = prompt("Enter state name:");
+            if (name && cy) {
+                cy.add({ data: { id: name, label: name } });
+                cy.layout({ name: 'cose' }).run();
+            }
+        }
+
+        function toggleMin() {
+            socket.emit('request_recompute_dfa');
+            alert("Triggered DFA formal verification & minimization check.");
+        }
+    </script>
+</body>
+
+</html>
